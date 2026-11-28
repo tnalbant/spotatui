@@ -542,6 +542,36 @@ impl App {
     self.discard_stale_api_seek();
   }
 
+  /// An empty poll invalidates a remote binding. Native playback can still
+  /// supply its own context while Spotify's poll is empty.
+  pub(crate) fn forget_idle_spotify_playback(&mut self) {
+    if self.spotify_control_context().is_some() {
+      self.clear_spotify_playback_after_idle();
+    } else {
+      #[cfg(feature = "streaming")]
+      self.forget_handed_off_playback();
+    }
+  }
+
+  pub(crate) fn clear_spotify_playback_after_idle(&mut self) {
+    let resume_pending = self
+      .pending_spotify_playing
+      .as_ref()
+      .is_some_and(|request| request.enabled && self.spotify_control_is_current(request));
+
+    self.current_playback_context = None;
+    self.set_spotify_context_name(None);
+    self.polled_progress_at = None;
+    self.pending_spotify_playing = None;
+    self.pending_spotify_shuffle = None;
+    self.discard_stale_api_seek();
+
+    // The resume can already be in the pump's queue when the poll completes.
+    if resume_pending {
+      self.dispatch_spotify_fallback(IoEvent::StartPlayback(None, None, None));
+    }
+  }
+
   /// Answer a Spotify gesture the parked native backend cannot serve.
   pub(crate) fn refuse_parked_gesture(&mut self) {
     #[cfg(feature = "streaming")]
@@ -620,7 +650,7 @@ impl App {
   #[cfg(feature = "streaming")]
   pub(crate) fn forget_handed_off_playback(&mut self) {
     if self.native_handed_off() {
-      self.current_playback_context = None;
+      self.clear_spotify_playback_after_idle();
     }
   }
 
